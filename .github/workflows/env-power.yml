@@ -39,6 +39,7 @@ permissions:
 jobs:
   plan:
     name: Decide what to run
+    if: vars.AZURE_CLIENT_ID != '' # skipped until Azure is bootstrapped (infra/README.md, setup step 3)
     runs-on: ubuntu-latest
     outputs:
       action: ${{ steps.plan.outputs.action }}

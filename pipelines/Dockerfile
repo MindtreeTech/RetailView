@@ -13,10 +13,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Resolve Delta / Kafka / JDBC jars at build time (no network needed at run time).
+# Download Delta / Kafka / JDBC jars at build time, checksum-verified (no network needed at run time).
 COPY retailview_pipelines ./retailview_pipelines
 COPY scripts ./scripts
-RUN python scripts/fetch_jars.py /opt/spark-jars && rm -rf /tmp/ivy /root/.ivy2*
+RUN python scripts/fetch_jars.py /opt/spark-jars
 
 # The landing volume is shared with the simulator (uid 1000). Whichever container mounts the
 # empty named volume first sets its owner, so both images ship the folder owned by uid 1000.

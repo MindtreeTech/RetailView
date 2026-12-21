@@ -8,7 +8,9 @@ COPY . .
 RUN npx ng build --configuration production
 
 # ---- serve ---------------------------------------------------------------
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
+# Pick up Alpine security fixes released after the base image was built.
+RUN apk upgrade --no-cache
 ENV API_UPSTREAM=http://api:3000
 # The official image renders /etc/nginx/templates/*.template with envsubst at start-up.
 COPY nginx.conf /etc/nginx/templates/default.conf.template

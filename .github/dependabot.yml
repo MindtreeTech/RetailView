@@ -3,6 +3,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
   - package-ecosystem: terraform
     directories: [/infra/terraform/bootstrap, /infra/terraform/platform, /infra/terraform/databricks]
     schedule: { interval: weekly }
@@ -12,9 +14,27 @@ updates:
     groups:
       angular: { patterns: ["@angular/*", "@angular-devkit/*"] }
       nestjs: { patterns: ["@nestjs/*"] }
+    ignore:
+      # TypeScript majors follow the Angular / NestJS support matrix; upgrade them with the framework.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Types track the Node runtime in the Dockerfiles (24 for api/web, 22 for the Functions host).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directories: [/pipelines, /simulator, /dbt]
     schedule: { interval: weekly }
+    ignore:
+      # Spark and Delta must match Databricks Runtime 17.3 LTS (Spark 4.0.x, Delta 4.0.x) and the jar
+      # list in pipelines/scripts/fetch_jars.py; move them together when the runtime changes.
+      - dependency-name: pyspark
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: delta-spark
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: docker
     directories: [/api, /web, /functions/alert-notifier, /simulator, /dbt, /db, /pipelines]
     schedule: { interval: weekly }
+    ignore:
+      # Node majors move with the Functions host (node22) and the LTS line; upgrade deliberately.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]

@@ -155,7 +155,7 @@ jobs:
           az containerapp job update -g "$rg" -n "$(jq -r .jobs.dbt <<< "$P")" \
             --image "$ACR/retailview-dbt:$IMAGE_TAG" --output none
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - uses: databricks/setup-cli@main

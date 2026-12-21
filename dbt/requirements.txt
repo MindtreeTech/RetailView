@@ -1,0 +1,2 @@
+dbt-core==1.12.8
+dbt-sqlserver[pyodbc]==1.12.3

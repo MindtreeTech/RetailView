@@ -1,0 +1,78 @@
+# Tear down the Azure dev environment (cost control). Manual only, gated by the "dev" environment,
+# and requires typing the confirmation phrase. Remote state and the bootstrap identity are kept.
+name: Destroy dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "destroy-dev" to confirm'
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: infra-dev
+  cancel-in-progress: false
+
+env:
+  ENVIRONMENT: dev
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  BACKEND_ARGS: >-
+    -backend-config=resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }}
+    -backend-config=storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+    -backend-config=container_name=${{ vars.TFSTATE_CONTAINER }}
+
+jobs:
+  destroy:
+    if: inputs.confirm == 'destroy-dev'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.15"
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Runner IP
+        id: ip
+        run: echo "ip=$(curl -fsS https://api.ipify.org)" >> "$GITHUB_OUTPUT"
+
+      - name: Platform init and outputs
+        working-directory: infra/terraform/platform
+        run: |
+          terraform init $BACKEND_ARGS -backend-config=environments/${ENVIRONMENT}.backend.hcl
+          terraform output -json > "$RUNNER_TEMP/platform.json"
+          kv=$(jq -r '.key_vault_name.value // empty' "$RUNNER_TEMP/platform.json")
+          [ -n "$kv" ] && bash ../../scripts/kv-firewall.sh allow "rg-rv-${ENVIRONMENT}-shared" "$kv" "${{ steps.ip.outputs.ip }}" || true
+
+      - name: Destroy Databricks workspace configuration
+        working-directory: infra/terraform/databricks
+        run: |
+          p="$RUNNER_TEMP/platform.json"
+          terraform init $BACKEND_ARGS -backend-config=environments/${ENVIRONMENT}.backend.hcl
+          export TF_VAR_environment="$ENVIRONMENT"
+          export TF_VAR_workspace_url=$(jq -r .databricks.value.workspace_url "$p")
+          export TF_VAR_access_connector_id=$(jq -r .databricks.value.access_connector_id "$p")
+          export TF_VAR_key_vault_id=$(jq -r .key_vault_id.value "$p")
+          export TF_VAR_lake=$(jq -c '.lake.value | {lake_url, landing_url, catalog_url}' "$p")
+          terraform destroy -auto-approve
+
+      - name: Destroy platform
+        working-directory: infra/terraform/platform
+        run: terraform destroy -auto-approve -var-file=environments/${ENVIRONMENT}.tfvars

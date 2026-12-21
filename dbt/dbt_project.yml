@@ -1,0 +1,20 @@
+name: retailview
+version: "1.0.0"
+config-version: 2
+profile: retailview
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  retailview:
+    staging:
+      +materialized: ephemeral      # no objects: dbt owns only the mart schema
+    marts:
+      +materialized: table          # the API reads tables only (contract section 7)
+
+data_tests:
+  retailview:
+    +severity: error

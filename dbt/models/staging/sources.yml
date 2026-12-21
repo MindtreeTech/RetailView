@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: stage
+    description: Gold publish from the lakehouse (Snowflake RAW in production; SQL Server schema `stage` locally).
+    schema: "{{ env_var('DBT_SOURCE_SCHEMA', 'stage') }}"
+    tables:
+      - name: location
+      - name: product
+        description: Product history (SCD2) including the UNKNOWN member.
+      - name: supplier
+      - name: promotion
+      - name: sales_line
+      - name: stock_daily
+      - name: purchase_order_line
+      - name: supplier_delivery
+      - name: customer_token
+        description: One row per customer token. Tokens only, no raw identifiers.
+      - name: customer_txn

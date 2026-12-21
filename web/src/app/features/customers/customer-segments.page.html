@@ -1,0 +1,73 @@
+<rv-page-header heading="Customer segments" [subtitle]="asOf() ? 'As of ' + (asOf() | rvDate: true) : null">
+  @if (latestRequest(); as r) {
+    @if (r.status === 'APPROVED') {
+      <button mat-stroked-button type="button" (click)="download(r)" [disabled]="busy()">
+        <rv-icon name="download" [size]="18" /> Download approved export
+      </button>
+    } @else if (r.status === 'PENDING') {
+      <rv-status-chip status="PENDING" label="Export request pending approval" />
+    } @else {
+      <!-- REJECTED or USED (approved exports are single-use): ask again -->
+      <button mat-stroked-button type="button" (click)="requestExport()" [disabled]="busy()">Request export</button>
+    }
+  } @else {
+    <button mat-stroked-button type="button" (click)="requestExport()" [disabled]="busy()">Request export</button>
+  }
+</rv-page-header>
+
+@if (kpis.error()) {
+  <div class="rv-card"><rv-state kind="error" [message]="errorText(kpis)" (retry)="kpis.reload()" /></div>
+} @else {
+  <section class="rv-kpis rv-kpis--3" aria-label="Customer summary">
+    @for (t of tiles(); track t.label) {
+      <rv-kpi-tile [label]="t.label" [value]="t.value" [sub]="t.sub" [trend]="t.trend" [loading]="kpis.isLoading() && !kpis.hasValue()" />
+    }
+  </section>
+}
+
+<section class="rv-card" aria-labelledby="seg-title">
+  <div class="rv-card__header"><h2 class="rv-card__title" id="seg-title">Segments</h2></div>
+  <div class="rv-card__body">
+    @if (segments.error()) {
+      <rv-state kind="error" [message]="errorText(segments)" (retry)="segments.reload()" />
+    } @else if (segments.isLoading() && !segments.hasValue()) {
+      <rv-state kind="loading" />
+    } @else if (!items().length) {
+      <rv-state kind="empty" message="No segments large enough to report yet." />
+    } @else {
+      <div class="rv-table-scroll">
+        <table class="rv-table">
+          <caption class="rv-visually-hidden">Customer segments (consented customers, groups of 100 or more)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Segment</th>
+              <th scope="col" class="rv-num">Customers</th>
+              <th scope="col" class="rv-num">Sales share</th>
+              <th scope="col" class="rv-num">Avg. annual spend</th>
+              <th scope="col" class="rv-num">Visits per year</th>
+              <th scope="col">12-month trend</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (s of items(); track s.segment) {
+              <tr>
+                <td>{{ s.segment }}</td>
+                <td class="rv-num">{{ s.customers | rvNumber: 'compact' }}</td>
+                <td class="rv-num">{{ s.salesShare | rvPercent: 0 }}</td>
+                <td class="rv-num">{{ s.avgAnnualSpend | rvMoney: 'full' : 0 }}</td>
+                <td class="rv-num">{{ s.visitsPerYear | rvNumber: 'decimal' : 0 }}</td>
+                <td><rv-status-chip [status]="s.trend" /></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+  <p class="rv-card__footer">
+    {{ notice }}
+    @if (suppressed() > 0) {
+      {{ suppressed() }} smaller {{ suppressed() === 1 ? 'group is' : 'groups are' }} hidden.
+    }
+  </p>
+</section>

@@ -1,0 +1,154 @@
+<rv-page-header heading="Admin" [lastUpdated]="refresh.lastRefreshed()" (refresh)="refresh.refreshNow()" />
+
+<section class="rv-card">
+  <mat-tab-group animationDuration="0ms" mat-stretch-tabs="false" mat-align-tabs="start">
+    <mat-tab [label]="pendingCount() ? 'Export requests (' + pendingCount() + ')' : 'Export requests'">
+      <div class="rv-tab-body">
+        @if (requests.error()) {
+          <rv-state kind="error" [message]="errorText(requests)" (retry)="requests.reload()" />
+        } @else if (requests.isLoading() && !requests.hasValue()) {
+          <rv-state kind="loading" />
+        } @else if (!requestRows().length) {
+          <rv-state kind="empty" message="No export requests." />
+        } @else {
+          <div class="rv-table-scroll">
+            <table class="rv-table">
+              <caption class="rv-visually-hidden">Export requests</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Requested</th><th scope="col">User</th><th scope="col">Dataset</th>
+                  <th scope="col">Reason</th><th scope="col">Status</th><th scope="col">Decision</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (r of requestRows(); track r.requestId) {
+                  <tr>
+                    <td>{{ r.createdAt | rvTime }}</td>
+                    <td>{{ r.userId }}</td>
+                    <td>{{ r.dataset | rvHumanise }}</td>
+                    <td>{{ r.reason }}</td>
+                    <td><rv-status-chip [status]="r.status" /></td>
+                    <td>
+                      @if (r.status === 'PENDING' && isOwn(r)) {
+                        <span class="rv-muted">Another admin must decide</span>
+                      } @else if (r.status === 'PENDING') {
+                        <div class="rv-row-actions">
+                          <button mat-flat-button type="button" (click)="decide(r, true)" [disabled]="deciding() === r.requestId">Approve</button>
+                          <button mat-stroked-button type="button" (click)="decide(r, false)" [disabled]="deciding() === r.requestId">Reject</button>
+                        </div>
+                      } @else {
+                        <span class="rv-muted">{{ r.decidedBy ?? '—' }}</span>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </mat-tab>
+
+    <mat-tab label="Data quality">
+      <div class="rv-tab-body">
+        @if (dq.error()) {
+          <rv-state kind="error" [message]="errorText(dq)" (retry)="dq.reload()" />
+        } @else if (dq.isLoading() && !dq.hasValue()) {
+          <rv-state kind="loading" />
+        } @else if (!dqRows().length) {
+          <rv-state kind="empty" message="No data quality results yet. Checks run with each pipeline batch." />
+        } @else {
+          <div class="rv-dq-summary" aria-label="Data quality summary">
+            <rv-status-chip status="FAIL" [label]="dqCounts().FAIL + ' failing'" />
+            <rv-status-chip status="WARN" [label]="dqCounts().WARN + ' warnings'" />
+            <rv-status-chip status="PASS" [label]="dqCounts().PASS + ' passing'" />
+          </div>
+          <div class="rv-table-scroll">
+            <table class="rv-table">
+              <caption class="rv-visually-hidden">Latest data quality results</caption>
+              <thead>
+                <tr><th scope="col">Check</th><th scope="col">Entity</th><th scope="col">Status</th><th scope="col" class="rv-num">Failed</th><th scope="col">Details</th><th scope="col">Checked</th></tr>
+              </thead>
+              <tbody>
+                @for (r of dqRows(); track r.checkName + r.entity) {
+                  <tr>
+                    <td>{{ r.checkName | rvHumanise }}</td>
+                    <td>{{ r.entity }}</td>
+                    <td><rv-status-chip [status]="r.status" /></td>
+                    <td class="rv-num">{{ r.failedCount | rvNumber }}</td>
+                    <td>{{ r.details ?? '' }}</td>
+                    <td>{{ r.checkedAt | rvTime }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </mat-tab>
+
+    <mat-tab label="Data freshness">
+      <div class="rv-tab-body">
+        @if (freshness.error()) {
+          <rv-state kind="error" [message]="errorText(freshness)" (retry)="freshness.reload()" />
+        } @else if (freshness.isLoading() && !freshness.hasValue()) {
+          <rv-state kind="loading" />
+        } @else {
+          <div class="rv-table-scroll">
+            <table class="rv-table">
+              <caption class="rv-visually-hidden">Data freshness by source</caption>
+              <thead><tr><th scope="col">Source</th><th scope="col">Last event</th><th scope="col">Delay</th><th scope="col">Status</th></tr></thead>
+              <tbody>
+                @for (s of freshness.value()!.sources; track s.source) {
+                  <tr>
+                    <td>{{ s.source | rvHumanise }}</td>
+                    <td>{{ s.lastEventAt | rvTime }}</td>
+                    <td>{{ s.delayMinutes | rvDuration }}</td>
+                    <td><rv-status-chip [status]="s.isDelayed ? 'DELAYED' : 'ON_TIME'" [label]="s.isDelayed ? 'Delayed' : 'On time'" /></td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="4" class="rv-muted">No sources reported yet.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (freshness.value()!.delayedLocations.length) {
+            <h3>Delayed locations</h3>
+            <table class="rv-table">
+              <caption class="rv-visually-hidden">Delayed locations</caption>
+              <thead><tr><th scope="col">Location</th><th scope="col">Source</th><th scope="col">Delay</th></tr></thead>
+              <tbody>
+                @for (l of freshness.value()!.delayedLocations; track l.locationId + l.source) {
+                  <tr><td>{{ l.locationName }}</td><td>{{ l.source | rvHumanise }}</td><td>{{ l.delayMinutes | rvDuration }}</td></tr>
+                }
+              </tbody>
+            </table>
+          }
+        }
+      </div>
+    </mat-tab>
+
+    <mat-tab label="Users and scopes">
+      <div class="rv-tab-body">
+        <p class="rv-muted">Synchronised from Entra ID groups. Read-only here.</p>
+        @if (users.error()) {
+          <rv-state kind="error" [message]="errorText(users)" (retry)="users.reload()" />
+        } @else if (users.isLoading() && !users.hasValue()) {
+          <rv-state kind="loading" />
+        } @else {
+          <div class="rv-table-scroll">
+            <table class="rv-table">
+              <caption class="rv-visually-hidden">Users, roles and scopes</caption>
+              <thead><tr><th scope="col">User</th><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Scope</th></tr></thead>
+              <tbody>
+                @for (u of userRows(); track u.userId) {
+                  <tr><td>{{ u.userId }}</td><td>{{ u.displayName }}</td><td>{{ u.role | rvHumanise }}</td><td>{{ scopeText(u.scopes) }}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </mat-tab>
+  </mat-tab-group>
+</section>

@@ -1,0 +1,86 @@
+# Databricks Asset Bundle: deploys the RetailView pipelines as a continuous job on a job cluster.
+# Deployed by .github/workflows/deploy-apps.yml (databricks bundle deploy -t dev).
+# Workspace URL, lake and landing paths come from Terraform outputs and are passed as --var values.
+bundle:
+  name: retailview-pipelines
+
+variables:
+  lake_dir:
+    description: Delta Lake root, e.g. abfss://lake@<account>.dfs.core.windows.net/retailview
+  landing_dir:
+    description: Unity Catalog volume with landing files, e.g. /Volumes/rv_dev/retailview/landing
+  kafka_bootstrap:
+    description: Event Hubs Kafka endpoint, e.g. <namespace>.servicebus.windows.net:9093
+  db_host:
+    description: Azure SQL server FQDN
+  db_name:
+    default: RetailView
+  secret_scope:
+    default: retailview
+  node_type:
+    default: Standard_D4ds_v5
+  workers:
+    default: 1
+
+artifacts:
+  retailview_pipelines:
+    type: whl
+    build: python -m pip wheel --no-deps -w dist .
+    path: .
+
+resources:
+  jobs:
+    retailview_pipelines:
+      name: retailview-pipelines-${bundle.target}
+      continuous:
+        pause_status: UNPAUSED
+      max_concurrent_runs: 1
+      tags:
+        app: retailview
+        component: pipelines
+      job_clusters:
+        - job_cluster_key: pipelines
+          new_cluster:
+            spark_version: 17.3.x-scala2.13      # Databricks Runtime 17.3 LTS (Spark 4.0)
+            node_type_id: ${var.node_type}
+            num_workers: ${var.workers}
+            data_security_mode: SINGLE_USER     # dedicated access mode: py4j JDBC calls need it
+            runtime_engine: STANDARD
+            spark_conf:
+              spark.sql.session.timeZone: UTC
+              spark.sql.shuffle.partitions: "16"
+              spark.sql.streaming.stateStore.providerClass: org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider
+              spark.databricks.delta.optimizeWrite.enabled: "true"
+              spark.databricks.delta.autoCompact.enabled: "true"
+            spark_env_vars:
+              LAKE_DIR: ${var.lake_dir}
+              LANDING_DIR: ${var.landing_dir}
+              KAFKA_BOOTSTRAP: ${var.kafka_bootstrap}
+              KAFKA_SASL_JAAS_CONFIG: "{{secrets/${var.secret_scope}/eventhubs-kafka-jaas}}"
+              RV_DB_HOST: ${var.db_host}
+              RV_DB_PORT: "1433"
+              RV_DB_NAME: ${var.db_name}
+              RV_DB_TRUST_SERVER_CERTIFICATE: "false"
+              RV_PIPELINE_DB_USER: rv_pipeline
+              RV_PIPELINE_DB_PASSWORD: "{{secrets/${var.secret_scope}/sql-pipeline-password}}"
+              TOKENISATION_KEY: "{{secrets/${var.secret_scope}/tokenisation-key}}"
+              BATCH_INTERVAL_SECONDS: "300"
+              STREAM_TRIGGER_SECONDS: "30"
+              PYSPARK_PYTHON: /databricks/python3/bin/python3
+      tasks:
+        - task_key: run_pipelines
+          job_cluster_key: pipelines
+          python_wheel_task:
+            package_name: retailview_pipelines
+            entry_point: retailview-pipelines
+          libraries:
+            - whl: ./dist/*.whl
+          max_retries: -1               # continuous job: restart on failure
+          min_retry_interval_millis: 60000
+
+targets:
+  dev:
+    mode: production                    # predictable names; the job runs as the deploying identity
+    default: true
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}

@@ -1,0 +1,191 @@
+# Application delivery to Azure dev: build and scan images, push to ACR, migrate the database,
+# roll out the container apps and jobs, deploy the Databricks pipelines bundle, then smoke-test.
+# Needs the Infra workflow to have applied first (reads Terraform outputs from remote state).
+name: Deploy apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "web/**"
+      - "functions/**"
+      - "simulator/**"
+      - "dbt/**"
+      - "db/**"
+      - "pipelines/**"
+      - ".github/workflows/deploy-apps.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-apps-dev
+  cancel-in-progress: false
+
+env:
+  ENVIRONMENT: dev
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  outputs:
+    name: Read infrastructure outputs
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.read.outputs.platform }}
+      acr: ${{ steps.read.outputs.acr }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.15"
+          terraform_wrapper: false
+      - id: read
+        working-directory: infra/terraform/platform
+        run: |
+          terraform init -input=false \
+            -backend-config=resource_group_name=${{ vars.TFSTATE_RESOURCE_GROUP }} \
+            -backend-config=storage_account_name=${{ vars.TFSTATE_STORAGE_ACCOUNT }} \
+            -backend-config=container_name=${{ vars.TFSTATE_CONTAINER }} \
+            -backend-config=environments/${ENVIRONMENT}.backend.hcl
+          terraform output -json > out.json
+          # Only non-secret values are exported (all outputs of this stack are non-sensitive).
+          echo "platform=$(jq -c '{acr: .acr_login_server.value, acr_name: .acr_name.value, rg: .resource_groups.value.app,
+            apps: .container_apps.value, jobs: .container_app_jobs.value, portal: .portal_url.value,
+            dbw: .databricks.value.workspace_url, lake_dir: .lake.value.lake_dir, kafka: .kafka_bootstrap.value,
+            sql: .sql_server_fqdn.value, db: .sql_database_name.value}' out.json)" >> "$GITHUB_OUTPUT"
+          echo "acr=$(jq -r .acr_login_server.value out.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs: outputs
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { image: api, context: api }
+          - { image: web, context: web }
+          - { image: notifier, context: functions/alert-notifier }
+          - { image: simulator, context: simulator }
+          - { image: dbt, context: dbt }
+          - { image: dbmigrate, context: db }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az acr login --name "${{ fromJSON(needs.outputs.outputs.platform).acr_name }}"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          load: true
+          push: false
+          tags: ${{ needs.outputs.outputs.acr }}/retailview-${{ matrix.image }}:${{ env.IMAGE_TAG }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Scan (block on fixable critical vulnerabilities)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ needs.outputs.outputs.acr }}/retailview-${{ matrix.image }}:${{ env.IMAGE_TAG }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Push
+        run: docker push "${{ needs.outputs.outputs.acr }}/retailview-${{ matrix.image }}:${IMAGE_TAG}"
+
+  deploy:
+    name: Deploy to dev
+    needs: [outputs, build]
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 60
+    env:
+      P: ${{ needs.outputs.outputs.platform }}
+      ACR: ${{ needs.outputs.outputs.acr }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az extension add --name containerapp --upgrade --only-show-errors
+
+      - name: Migrate database (Container Apps job inside the VNet)
+        run: |
+          rg=$(jq -r .rg <<< "$P"); job=$(jq -r .jobs.dbmigrate <<< "$P")
+          az containerapp job update -g "$rg" -n "$job" --image "$ACR/retailview-dbmigrate:$IMAGE_TAG" --output none
+          execution=$(az containerapp job start -g "$rg" -n "$job" --query name -o tsv)
+          echo "Started $execution"
+          for i in $(seq 1 60); do
+            status=$(az containerapp job execution show -g "$rg" -n "$job" --job-execution-name "$execution" --query properties.status -o tsv)
+            echo "status: $status"
+            case "$status" in
+              Succeeded) exit 0 ;;
+              Failed|Stopped|Degraded) echo "::error::Database migration $status"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "::error::Database migration timed out"; exit 1
+
+      - name: Roll out container apps
+        run: |
+          rg=$(jq -r .rg <<< "$P")
+          for role in api web simulator notifier; do
+            app=$(jq -r --arg r "$role" '.apps[$r] // empty' <<< "$P")
+            [ -z "$app" ] && { echo "$role disabled; skipping"; continue; }
+            echo "Updating $app"
+            az containerapp update -g "$rg" -n "$app" --image "$ACR/retailview-$role:$IMAGE_TAG" \
+              --revision-suffix "r${GITHUB_RUN_NUMBER}" --output none
+          done
+          az containerapp job update -g "$rg" -n "$(jq -r .jobs.dbt <<< "$P")" \
+            --image "$ACR/retailview-dbt:$IMAGE_TAG" --output none
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: databricks/setup-cli@main
+      - name: Deploy Databricks pipelines bundle
+        working-directory: pipelines
+        env:
+          DATABRICKS_HOST: ${{ fromJSON(needs.outputs.outputs.platform).dbw }}
+          DATABRICKS_AUTH_TYPE: azure-cli
+        run: |
+          pip install --quiet build wheel
+          landing="/Volumes/rv_${ENVIRONMENT}/retailview/landing"
+          databricks bundle validate -t "$ENVIRONMENT"
+          databricks bundle deploy -t "$ENVIRONMENT" \
+            --var="lake_dir=$(jq -r .lake_dir <<< "$P")" \
+            --var="landing_dir=$landing" \
+            --var="kafka_bootstrap=$(jq -r .kafka <<< "$P")" \
+            --var="db_host=$(jq -r .sql <<< "$P")" \
+            --var="db_name=$(jq -r .db <<< "$P")"
+
+      - name: Smoke test through Front Door
+        run: |
+          portal=$(jq -r .portal <<< "$P")
+          for path in /healthz /api/health; do
+            ok=""
+            for i in $(seq 1 20); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "$portal$path" || true)
+              echo "$path -> $code"
+              [ "$code" = "200" ] && { ok=1; break; }
+              sleep 30
+            done
+            [ -n "$ok" ] || { echo "::error::$portal$path did not return 200"; exit 1; }
+          done
+          echo "### Deployed ${IMAGE_TAG::7} to ${ENVIRONMENT}: $portal" >> "$GITHUB_STEP_SUMMARY"

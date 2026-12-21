@@ -1,0 +1,37 @@
+{
+  "name": "retailview-alert-notifier",
+  "version": "1.0.0",
+  "description": "Azure Function (timer) that emails new high-priority stock alerts to store teams, regional managers and planners",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "dist/src/functions/*.js",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "watch": "tsc -p tsconfig.build.json --watch",
+    "prestart": "npm run build",
+    "start": "func start",
+    "test": "jest",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.17.1",
+    "mssql": "^12.8.4",
+    "nodemailer": "^10.6.6"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/mssql": "^12.3.2",
+    "@types/node": "^22.20.7",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.15",
+    "typescript": "~5.9.3"
+  },
+  "jest": {
+    "testRegex": "test/.*\\.spec\\.ts$",
+    "transform": { "^.+\\.ts$": ["ts-jest", { "tsconfig": "tsconfig.json" }] },
+    "testEnvironment": "node"
+  }
+}

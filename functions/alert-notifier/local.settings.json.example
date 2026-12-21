@@ -1,0 +1,17 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "node",
+    "NOTIFY_SCHEDULE": "0 */1 * * * *",
+    "RV_DB_HOST": "localhost",
+    "RV_DB_PORT": "1433",
+    "RV_DB_NAME": "RetailView",
+    "RV_NOTIFIER_DB_USER": "rv_notifier",
+    "RV_NOTIFIER_DB_PASSWORD": "RvLocal#Ntf2026",
+    "SMTP_HOST": "localhost",
+    "SMTP_PORT": "1025",
+    "NOTIFY_FROM": "alerts@retailview.local",
+    "PORTAL_URL": "http://localhost:4200"
+  }
+}

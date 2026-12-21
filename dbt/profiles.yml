@@ -1,0 +1,42 @@
+retailview:
+  target: "{{ env_var('DBT_TARGET', 'local') }}"
+  outputs:
+    # Local stack: SQL Server stands in for Snowflake (schemas stage = RAW, mart = ANALYTICS).
+    local:
+      type: sqlserver
+      backend: pyodbc
+      driver: "ODBC Driver 18 for SQL Server"
+      server: "{{ env_var('RV_DB_HOST', 'localhost') }}"
+      port: "{{ env_var('RV_DB_PORT', '1433') | as_number }}"
+      database: "{{ env_var('RV_DB_NAME', 'RetailView') }}"
+      schema: mart
+      user: "{{ env_var('RV_DBT_DB_USER', 'rv_dbt') }}"
+      password: "{{ env_var('RV_DBT_DB_PASSWORD', '') }}"
+      encrypt: true
+      trust_cert: true
+      threads: 4
+    # Azure dev: Azure SQL Database (same schemas as local) over a private endpoint; certificate verified.
+    azure_sql:
+      type: sqlserver
+      backend: pyodbc
+      driver: "ODBC Driver 18 for SQL Server"
+      server: "{{ env_var('RV_DB_HOST') }}"
+      port: "{{ env_var('RV_DB_PORT', '1433') | as_number }}"
+      database: "{{ env_var('RV_DB_NAME', 'RetailView') }}"
+      schema: mart
+      user: "{{ env_var('RV_DBT_DB_USER', 'rv_dbt') }}"
+      password: "{{ env_var('RV_DBT_DB_PASSWORD') }}"
+      encrypt: true
+      trust_cert: false
+      threads: 4
+    # Production: Snowflake with key-pair auth for the dbt service user (values from the CI secret store).
+    prod:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', '') }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH', '') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', 'TRANSFORMER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'TRANSFORM_WH') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', 'ANALYTICS') }}"
+      schema: "{{ env_var('SNOWFLAKE_SCHEMA', 'MART') }}"
+      threads: 8

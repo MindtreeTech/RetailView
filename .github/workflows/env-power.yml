@@ -1,0 +1,96 @@
+# Cost control: stop an environment's pay-per-use compute every evening, start or stop it on demand.
+#
+# Nightly:   runs at 16:00 and 17:00 UTC and acts only on the run where the local hour equals
+#            COST_STOP_HOUR in COST_TIMEZONE, so the stop happens at 17:00 local all year,
+#            through daylight-saving changes. Scheduled runs always use the default branch.
+# On demand: Actions -> "Environment start/stop" -> Run workflow. Pick the branch in
+#            "Use workflow from", then the action and the environment.
+#
+# Repository variables (all optional):
+#   COST_TIMEZONE          IANA time zone for the nightly stop      (default Europe/London)
+#   COST_STOP_HOUR         local hour, 24h                          (default 17)
+#   COST_STOP_ENVIRONMENTS environments to stop nightly, comma list (default dev; "none" disables)
+#
+# Jobs run in the GitHub environment "<env>-ops" (no reviewers), so the nightly stop never
+# waits for an approval. Bootstrap creates the matching OIDC federated credential.
+name: Environment start/stop
+
+on:
+  schedule:
+    - cron: "0 16 * * *"
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [start, stop, status]
+        default: start
+      environment:
+        description: Environment (add new ones here as they are created)
+        type: choice
+        options: [dev]
+        default: dev
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    name: Decide what to run
+    runs-on: ubuntu-latest
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      environments: ${{ steps.plan.outputs.environments }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          TZ_NAME: ${{ vars.COST_TIMEZONE || 'Europe/London' }}
+          STOP_HOUR: ${{ vars.COST_STOP_HOUR || '17' }}
+          STOP_ENVS: ${{ vars.COST_STOP_ENVIRONMENTS || 'dev' }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "action=$INPUT_ACTION" >> "$GITHUB_OUTPUT"
+            echo "environments=$(jq -cn --arg e "$INPUT_ENVIRONMENT" '[$e]')" >> "$GITHUB_OUTPUT"
+            echo "Manual $INPUT_ACTION of $INPUT_ENVIRONMENT from branch ${GITHUB_REF_NAME}"
+            exit 0
+          fi
+          local_hour=$(TZ="$TZ_NAME" date +%-H)
+          echo "Local time in $TZ_NAME: $(TZ="$TZ_NAME" date '+%F %R %Z'); stop hour $STOP_HOUR"
+          if [ "$local_hour" -ne "$STOP_HOUR" ] || [ "$STOP_ENVS" = "none" ]; then
+            echo "Not the stop hour (or nightly stop disabled); nothing to do."
+            echo "environments=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "action=stop" >> "$GITHUB_OUTPUT"
+          echo "environments=$(jq -cn --arg s "$STOP_ENVS" '$s | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
+
+  power:
+    name: ${{ needs.plan.outputs.action }} ${{ matrix.environment }}
+    needs: plan
+    if: needs.plan.outputs.environments != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(needs.plan.outputs.environments) }}
+    environment: ${{ matrix.environment }}-ops
+    concurrency:
+      group: env-power-${{ matrix.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az extension add --name containerapp --upgrade --only-show-errors
+      - uses: databricks/setup-cli@main
+      - name: ${{ needs.plan.outputs.action }}
+        run: bash infra/scripts/env-power.sh "${{ needs.plan.outputs.action }}" "${{ matrix.environment }}"

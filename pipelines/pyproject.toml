@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retailview-pipelines"
+version = "0.1.0"
+description = "RetailView Bronze/Silver/Gold pipelines, data quality and stock alert jobs (PySpark + Delta Lake)"
+requires-python = ">=3.11"
+# pyspark and delta-spark are provided by the Databricks Runtime and by the local Docker image
+# (requirements.txt), so they are not wheel dependencies.
+dependencies = []
+
+[project.scripts]
+retailview-pipelines = "retailview_pipelines.main:main"
+
+[tool.setuptools.packages.find]
+include = ["retailview_pipelines*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

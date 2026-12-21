@@ -1,0 +1,80 @@
+<rv-page-header heading="Stock alerts" [lastUpdated]="refresh.lastRefreshed()" (refresh)="refresh.refreshNow()" />
+
+<rv-filter-bar [state]="f" [show]="['region', 'store', 'category']">
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="rv-issue-filter">
+    <mat-label>Issue</mat-label>
+    <mat-select [value]="f.filters().issue ?? ''" (selectionChange)="filterIssue($event.value || null)">
+      <mat-option value="">All issues</mat-option>
+      @for (i of issues; track i.value) {
+        <mat-option [value]="i.value">{{ i.label }}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+  <mat-button-toggle-group
+    class="rv-alert-status"
+    [value]="statusFilter()"
+    (change)="setStatus($event.value)"
+    aria-label="Alert status"
+    hideSingleSelectionIndicator
+  >
+    <mat-button-toggle value="OPEN">Open</mat-button-toggle>
+    <mat-button-toggle value="ACCEPTED">Accepted</mat-button-toggle>
+    <mat-button-toggle value="CLOSED">Closed</mat-button-toggle>
+  </mat-button-toggle-group>
+</rv-filter-bar>
+
+@if (kpis.error()) {
+  <div class="rv-card"><rv-state kind="error" [message]="errorText(kpis)" (retry)="kpis.reload()" /></div>
+} @else {
+  <section class="rv-kpis" aria-label="Stock summary">
+    @for (t of tiles(); track t.label) {
+      <rv-kpi-tile
+        [label]="t.label"
+        [value]="t.value"
+        [sub]="t.sub"
+        [tone]="t.tone"
+        [loading]="kpis.isLoading() && !kpis.hasValue()"
+        [clickable]="!!t.issue"
+        actionLabel="Show these alerts"
+        (activate)="filterIssue(t.issue)"
+      />
+    }
+  </section>
+}
+
+<section class="rv-card" aria-labelledby="alerts-title">
+  <div class="rv-card__header">
+    <h2 class="rv-card__title" id="alerts-title">Priority alerts</h2>
+    @if (lowConfidence() > 0) {
+      <span class="rv-muted"><rv-icon name="info" [size]="16" /> * Low-confidence stock at {{ lowConfidence() }} item-locations</span>
+    }
+  </div>
+  @if (alerts.error()) {
+    <rv-state kind="error" [message]="errorText(alerts)" (retry)="alerts.reload()" />
+  } @else if (alerts.isLoading() && !alerts.hasValue()) {
+    <rv-state kind="loading" />
+  } @else if (!rows().length) {
+    <rv-state kind="empty" message="No alerts for these filters. Stock looks healthy." />
+  } @else {
+    <ag-grid-angular
+      class="rv-grid"
+      [theme]="theme"
+      [rowData]="rows()"
+      [columnDefs]="columns"
+      [defaultColDef]="defaultColDef"
+      [gridOptions]="gridOptions"
+      [getRowId]="rowId"
+    />
+    <mat-paginator
+      [length]="total()"
+      [pageIndex]="page() - 1"
+      [pageSize]="pageSize()"
+      [pageSizeOptions]="[25, 50, 100]"
+      (page)="onPage($event)"
+      aria-label="Alert pages"
+    />
+  }
+  <p class="rv-card__footer">
+    Suggested actions are for people to review. RetailView records decisions but does not place orders or transfers.
+  </p>
+</section>

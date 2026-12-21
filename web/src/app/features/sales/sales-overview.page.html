@@ -1,0 +1,91 @@
+<rv-page-header [heading]="title()" [lastUpdated]="lastUpdated()" (refresh)="refreshAll()" />
+
+<rv-filter-bar [state]="f" [show]="['period', 'region', 'store', 'channel', 'category']" />
+
+@if (kpis.error()) {
+  <div class="rv-card"><rv-state kind="error" [message]="error(kpis)" (retry)="kpis.reload()" /></div>
+} @else {
+  <section class="rv-kpis" aria-label="Key results">
+    @for (t of tiles(); track t.label) {
+      <rv-kpi-tile
+        [label]="t.label"
+        [value]="t.value"
+        [sub]="t.sub"
+        [trend]="t.trend"
+        [tone]="t.tone"
+        [loading]="kpis.isLoading() && !kpis.hasValue()"
+      />
+    }
+  </section>
+}
+
+<div class="rv-split">
+  <section class="rv-card" aria-labelledby="daily-title">
+    <div class="rv-card__header"><h2 class="rv-card__title" id="daily-title">Daily sales, $</h2></div>
+    <div class="rv-card__body">
+      @if (daily.error()) {
+        <rv-state kind="error" [message]="error(daily)" (retry)="daily.reload()" />
+      } @else if (daily.isLoading() && !daily.hasValue()) {
+        <rv-state kind="loading" />
+      } @else if (!daily.value()?.points?.length) {
+        <rv-state kind="empty" message="No sales recorded for this period yet." />
+      } @else {
+        <div class="rv-chart" echarts [options]="chartOptions()" role="img" aria-label="Daily net sales this year compared with last year"></div>
+        <details class="rv-chart-data">
+          <summary>Show chart data</summary>
+          <div class="rv-table-scroll">
+            <table class="rv-table">
+              <caption class="rv-visually-hidden">Daily net sales</caption>
+              <thead><tr><th scope="col">Date</th><th scope="col" class="rv-num">This year</th><th scope="col" class="rv-num">Last year</th></tr></thead>
+              <tbody>
+                @for (p of daily.value()!.points; track p.date) {
+                  <tr><td>{{ p.date | rvDate }}</td><td class="rv-num">{{ p.netSales | rvMoney }}</td><td class="rv-num">{{ p.netSalesLy | rvMoney }}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      }
+    </div>
+  </section>
+
+  <section class="rv-card" aria-labelledby="cat-title">
+    <div class="rv-card__header"><h2 class="rv-card__title" id="cat-title">Top categories</h2></div>
+    <div class="rv-card__body">
+      @if (categories.error()) {
+        <rv-state kind="error" [message]="error(categories)" (retry)="categories.reload()" />
+      } @else if (categories.isLoading() && !categories.hasValue()) {
+        <rv-state kind="loading" />
+      } @else if (!categories.value()?.items?.length) {
+        <rv-state kind="empty" />
+      } @else {
+        <div class="rv-table-scroll">
+          <table class="rv-table">
+            <caption class="rv-visually-hidden">Top categories by net sales</caption>
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col" class="rv-num">Sales</th>
+                <th scope="col">Growth</th>
+                <th scope="col" class="rv-num">Margin</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (c of categories.value()!.items; track c.category) {
+                <tr>
+                  <td>
+                    <button type="button" class="rv-link-button" (click)="f.update({ category: c.category })"
+                      [attr.aria-label]="'Filter by ' + c.category">{{ c.category }}</button>
+                  </td>
+                  <td class="rv-num">{{ c.netSales | rvMoney }}</td>
+                  <td><rv-status-chip [label]="growthLabel(c.growthPct)" [tone]="growthTone(c.growthPct)" /></td>
+                  <td class="rv-num">{{ c.grossMargin | rvPercent: 0 }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </section>
+</div>

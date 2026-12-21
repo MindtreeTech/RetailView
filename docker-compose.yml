@@ -1,0 +1,211 @@
+name: retailview
+
+x-db-env: &db-env
+  RV_DB_HOST: sqlserver
+  RV_DB_PORT: "1433"
+  RV_DB_NAME: RetailView
+
+services:
+  # ------------------------------------------------------------------ infrastructure
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-RvLocal#Sa2026}
+    ports: ["1433:1433"]
+    volumes: [sqldata:/var/opt/mssql]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    depends_on:
+      sqlserver: { condition: service_healthy }
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-RvLocal#Sa2026}
+      RV_API_DB_PASSWORD: ${RV_API_DB_PASSWORD:-RvLocal#Api2026}
+      RV_PIPELINE_DB_PASSWORD: ${RV_PIPELINE_DB_PASSWORD:-RvLocal#Pipe2026}
+      RV_DBT_DB_PASSWORD: ${RV_DBT_DB_PASSWORD:-RvLocal#Dbt2026}
+      RV_NOTIFIER_DB_PASSWORD: ${RV_NOTIFIER_DB_PASSWORD:-RvLocal#Ntf2026}
+    volumes: ["./db/init:/scripts:ro"]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        for f in $$(ls /scripts/*.sql | sort); do
+          echo "Applying $$f"
+          /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -i "$$f" \
+            -v RV_API_DB_PASSWORD="$$RV_API_DB_PASSWORD" RV_PIPELINE_DB_PASSWORD="$$RV_PIPELINE_DB_PASSWORD" \
+               RV_DBT_DB_PASSWORD="$$RV_DBT_DB_PASSWORD" RV_NOTIFIER_DB_PASSWORD="$$RV_NOTIFIER_DB_PASSWORD"
+        done
+        echo "Database ready"
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 10
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda start
+      - --smp 1
+      - --memory 1G
+      - --overprovisioned
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --mode dev-container
+    ports: ["19092:19092"]
+    volumes: [redpandadata:/var/lib/redpanda/data]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      retries: 20
+
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        rpk topic create pos-sales -p 6 -X brokers=redpanda:9092 || true
+        rpk topic create stock-movements -p 6 -X brokers=redpanda:9092 || true
+        rpk topic create store-traffic -p 2 -X brokers=redpanda:9092 || true
+        rpk topic list -X brokers=redpanda:9092
+    restart: "no"
+
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.7.2
+    profiles: ["tools"]
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports: ["8080:8080"]
+    depends_on: [redpanda]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["8025:8025", "1025:1025"]
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    command: azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --skipApiVersionCheck --loose
+    ports: ["10000:10000", "10001:10001", "10002:10002"]
+
+  # ------------------------------------------------------------------ data
+  simulator:
+    build: ./simulator
+    depends_on:
+      redpanda-init: { condition: service_completed_successfully }
+    environment:
+      KAFKA_BOOTSTRAP: redpanda:9092
+      LANDING_DIR: /data/landing
+      SIM_STORES: ${SIM_STORES:-50}
+      SIM_PRODUCTS: ${SIM_PRODUCTS:-2000}
+      SIM_SUPPLIERS: ${SIM_SUPPLIERS:-40}
+      SIM_CUSTOMERS: ${SIM_CUSTOMERS:-20000}
+      SIM_EVENTS_PER_SECOND: ${SIM_EVENTS_PER_SECOND:-20}
+      SIM_HISTORY_DAYS: ${SIM_HISTORY_DAYS:-400}
+      SIM_SEED: ${SIM_SEED:-42}
+    volumes: [landing:/data/landing, simstate:/data/simstate]
+    restart: unless-stopped
+
+  pipelines:
+    build: ./pipelines
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      redpanda-init: { condition: service_completed_successfully }
+    environment:
+      <<: *db-env
+      RV_PIPELINE_DB_USER: rv_pipeline
+      RV_PIPELINE_DB_PASSWORD: ${RV_PIPELINE_DB_PASSWORD:-RvLocal#Pipe2026}
+      KAFKA_BOOTSTRAP: redpanda:9092
+      LANDING_DIR: /data/landing
+      LAKE_DIR: /data/lake
+      TOKENISATION_KEY: ${TOKENISATION_KEY:-local-tokenisation-key}
+      BATCH_INTERVAL_SECONDS: ${BATCH_INTERVAL_SECONDS:-300}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-3g}
+    volumes: [landing:/data/landing, lake:/data/lake]
+    ports: ["4040:4040"]
+    restart: unless-stopped
+
+  dbt:
+    build: ./dbt
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+    environment:
+      <<: *db-env
+      RV_DBT_DB_USER: rv_dbt
+      RV_DBT_DB_PASSWORD: ${RV_DBT_DB_PASSWORD:-RvLocal#Dbt2026}
+      DBT_TARGET: local
+      DBT_INTERVAL_SECONDS: ${DBT_INTERVAL_SECONDS:-600}
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ application
+  api:
+    build: ./api
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *db-env
+      RV_API_DB_USER: rv_api
+      RV_API_DB_PASSWORD: ${RV_API_DB_PASSWORD:-RvLocal#Api2026}
+      REDIS_URL: redis://redis:6379
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-60}
+      AUTH_MODE: ${AUTH_MODE:-dev}
+      JWT_DEV_SECRET: ${JWT_DEV_SECRET:-local-dev-only-change-me}
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      ENTRA_API_AUDIENCE: ${ENTRA_API_AUDIENCE:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      PORT: "3000"
+    ports: ["3000:3000"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      retries: 12
+    restart: unless-stopped
+
+  alert-notifier:
+    build: ./functions/alert-notifier
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      azurite: { condition: service_started }
+      mailpit: { condition: service_started }
+    environment:
+      <<: *db-env
+      AzureWebJobsStorage: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;TableEndpoint=http://azurite:10002/devstoreaccount1;"
+      FUNCTIONS_WORKER_RUNTIME: node
+      RV_NOTIFIER_DB_USER: rv_notifier
+      RV_NOTIFIER_DB_PASSWORD: ${RV_NOTIFIER_DB_PASSWORD:-RvLocal#Ntf2026}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      NOTIFY_FROM: alerts@retailview.local
+      NOTIFY_SCHEDULE: "0 */1 * * * *"
+    ports: ["7071:80"]
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    depends_on:
+      api: { condition: service_healthy }
+    ports: ["4200:80"]
+    restart: unless-stopped
+
+volumes:
+  sqldata:
+  redpandadata:
+  landing:
+  lake:
+  simstate:

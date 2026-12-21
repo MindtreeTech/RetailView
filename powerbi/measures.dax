@@ -1,0 +1,146 @@
+// RetailView shared measures (DAX) on the mart star schema.
+// Definitions match docs/CONTRACT.md section 7 and the dbt/pipeline implementations ("one definition").
+// Tables: fact_sales_line, fact_stock_daily, fact_purchase_order, fact_supplier_delivery, fact_customer_month,
+//         customer_kpi, customer_segment_summary, dim_date, dim_store, dim_product, dim_channel, dim_supplier.
+
+// ---------------------------------------------------------------- Sales
+Net Sales = SUM ( fact_sales_line[net_amount] )
+
+Cost of Goods = SUM ( fact_sales_line[cost_amount] )
+
+Gross Margin % = DIVIDE ( [Net Sales] - [Cost of Goods], [Net Sales] )
+
+Transactions =
+CALCULATE (
+    DISTINCTCOUNT ( fact_sales_line[transaction_id] ),
+    fact_sales_line[is_return] = FALSE ()
+)
+
+Average Basket = DIVIDE ( [Net Sales], [Transactions] )
+
+Online Net Sales = CALCULATE ( [Net Sales], dim_channel[channel] = "ONLINE" )
+
+Online Share = DIVIDE ( [Online Net Sales], [Net Sales] )
+
+// Last year = same dates minus 364 days (same weekday), as in the portal.
+Net Sales LY =
+CALCULATE (
+    [Net Sales],
+    DATEADD ( dim_date[date_key], -364, DAY )
+)
+
+Net Sales vs LY % = DIVIDE ( [Net Sales] - [Net Sales LY], [Net Sales LY] )
+
+Gross Margin Target = 0.38
+
+// ---------------------------------------------------------------- Stock
+Locations Expected To Stock =
+CALCULATE (
+    COUNTROWS ( fact_stock_daily ),
+    fact_stock_daily[expected_to_stock] = TRUE (),
+    dim_store[location_type] IN { "STORE", "ONLINE" }
+)
+
+Locations With Stock =
+CALCULATE (
+    COUNTROWS ( fact_stock_daily ),
+    fact_stock_daily[expected_to_stock] = TRUE (),
+    fact_stock_daily[is_available] = TRUE (),
+    dim_store[location_type] IN { "STORE", "ONLINE" }
+)
+
+// Selling locations with stock / locations expected to stock the item (latest snapshot in context).
+Stock Availability =
+VAR LastDay = MAX ( fact_stock_daily[date_key] )
+RETURN
+    DIVIDE (
+        CALCULATE ( [Locations With Stock], fact_stock_daily[date_key] = LastDay ),
+        CALCULATE ( [Locations Expected To Stock], fact_stock_daily[date_key] = LastDay )
+    )
+
+Availability Target = 0.96
+
+Out Of Stock Pairs =
+VAR LastDay = MAX ( fact_stock_daily[date_key] )
+RETURN
+    CALCULATE (
+        COUNTROWS ( fact_stock_daily ),
+        fact_stock_daily[date_key] = LastDay,
+        fact_stock_daily[expected_to_stock] = TRUE (),
+        fact_stock_daily[is_available] = FALSE (),
+        dim_store[location_type] IN { "STORE", "ONLINE" }
+    )
+
+Units Sold 28d =
+CALCULATE (
+    SUM ( fact_sales_line[quantity] ),
+    DATESINPERIOD ( dim_date[date_key], MAX ( dim_date[date_key] ), -28, DAY )
+)
+
+Avg Daily Sales 28d = DIVIDE ( [Units Sold 28d], 28 )
+
+// Available units / average daily sales over the past 28 days.
+Days Of Cover =
+VAR LastDay = MAX ( fact_stock_daily[date_key] )
+VAR OnHand = CALCULATE ( SUM ( fact_stock_daily[on_hand] ), fact_stock_daily[date_key] = LastDay )
+RETURN
+    DIVIDE ( OnHand, [Avg Daily Sales 28d] )
+
+// ---------------------------------------------------------------- Suppliers
+Units Ordered =
+CALCULATE ( SUM ( fact_purchase_order[ordered_qty] ), fact_purchase_order[status] <> "CANCELLED" )
+
+Units Received =
+CALCULATE ( SUM ( fact_purchase_order[received_qty] ), fact_purchase_order[status] <> "CANCELLED" )
+
+// Units received / units ordered.
+Fill Rate = DIVIDE ( [Units Received], [Units Ordered] )
+
+Fill Rate Target = 0.97
+
+On-Time Delivery =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( fact_supplier_delivery ), fact_supplier_delivery[is_on_time] = TRUE () ),
+    COUNTROWS ( fact_supplier_delivery )
+)
+
+On-Time Target = 0.95
+
+Average Lead Time (days) = AVERAGE ( fact_supplier_delivery[lead_time_days] )
+
+Quality Return Rate =
+DIVIDE (
+    SUM ( fact_supplier_delivery[quality_return_qty] ),
+    SUM ( fact_supplier_delivery[delivered_qty] )
+)
+
+Open POs =
+CALCULATE ( DISTINCTCOUNT ( fact_purchase_order[po_number] ), fact_purchase_order[status] = "OPEN" )
+
+Late POs =
+CALCULATE (
+    DISTINCTCOUNT ( fact_purchase_order[po_number] ),
+    fact_purchase_order[status] = "OPEN",
+    fact_purchase_order[is_late] = TRUE ()
+)
+
+// ---------------------------------------------------------------- Customers (consent-aware, grouped)
+Active Customers = SUM ( customer_kpi[active_customers] )
+
+// Customers with two or more purchases / active customers (12 months).
+Repeat Rate = AVERAGE ( customer_kpi[repeat_rate] )
+
+Repeat Rate Change (pts) = AVERAGE ( customer_kpi[repeat_rate] ) - AVERAGE ( customer_kpi[repeat_rate_prev] )
+
+Marketing Consent Rate = AVERAGE ( customer_kpi[marketing_consent_rate] )
+
+// Minimum group rule: blank out any group below 100 customers.
+Segment Customers =
+VAR n = SUM ( customer_segment_summary[customers] )
+RETURN IF ( n >= 100, n )
+
+Segment Sales Share =
+IF ( NOT ISBLANK ( [Segment Customers] ), SUM ( customer_segment_summary[sales_share] ) )
+
+Consented Customer Sales =
+CALCULATE ( SUM ( fact_customer_month[net_sales] ) )

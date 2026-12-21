@@ -1,0 +1,174 @@
+version: 2
+
+models:
+  - name: dim_date
+    columns:
+      - name: date_key
+        data_tests: [unique, not_null]
+
+  - name: dim_store
+    description: All locations (stores, online and DCs).
+    columns:
+      - name: store_key
+        data_tests: [unique, not_null]
+      - name: location_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["STORE", "ONLINE", "DC"]
+
+  - name: dim_channel
+    columns:
+      - name: channel
+        data_tests: [unique, not_null]
+
+  - name: dim_promotion
+    columns:
+      - name: promotion_id
+        data_tests: [unique, not_null]
+
+  - name: dim_supplier
+    columns:
+      - name: supplier_id
+        data_tests: [unique, not_null]
+
+  - name: dim_product
+    description: Product history (SCD2). One current version per product.
+    columns:
+      - name: product_sk
+        data_tests: [unique, not_null]
+      - name: product_id
+        data_tests: [not_null]
+
+  - name: dim_customer_token
+    columns:
+      - name: customer_token
+        data_tests: [unique, not_null]
+      - name: match_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["LOYALTY_ID", "HASHED_EMAIL", "HASHED_PHONE", "UNMATCHED"]
+
+  - name: fact_sales_line
+    description: One row per sale or return line.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments:
+            columns: ["sale_id", "line_no"]
+    columns:
+      - name: store_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_key
+      - name: product_sk
+        description: Null only if no product version covers the event time (reported by DQ).
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_sk
+      - name: date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: channel
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["STORE", "ONLINE"]
+      - name: customer_token
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_customer_token')
+                field: customer_token
+              config:
+                severity: warn     # tokens for new unmatched identifiers arrive with the next publish
+
+  - name: fact_stock_daily
+    description: One row per product, location and day.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments:
+            columns: ["date_key", "product_id", "store_key"]
+    columns:
+      - name: store_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_key
+
+  - name: fact_purchase_order
+    description: One row per purchase order line.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments:
+            columns: ["po_number", "po_line"]
+    columns:
+      - name: supplier_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_supplier')
+                field: supplier_id
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["OPEN", "PARTIAL", "RECEIVED", "CANCELLED"]
+
+  - name: fact_supplier_delivery
+    description: One row per supplier delivery.
+    columns:
+      - name: delivery_id
+        data_tests: [unique, not_null]
+      - name: supplier_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_supplier')
+                field: supplier_id
+
+  - name: fact_customer_month
+    description: One row per marketing-consented customer per month.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments:
+            columns: ["customer_token", "month_start"]
+    columns:
+      - name: segment_code
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["LOYAL_FAMILIES", "STYLE_SEEKERS", "VALUE_SHOPPERS", "OCCASIONAL_GIFTERS", "AT_RISK"]
+
+  - name: customer_kpi
+    description: One row with active customers, repeat rate (and prior year), marketing consent rate.
+    columns:
+      - name: as_of_date
+        data_tests: [not_null]
+
+  - name: customer_segment_summary
+    description: >
+      Segment results over marketing-consented customers active in the last 12 months. Groups under 100
+      customers are flagged by meets_min_group and must not be shown (the Customer API suppresses them).
+    columns:
+      - name: segment_code
+        data_tests:
+          - unique
+          - accepted_values:
+              arguments:
+                values: ["LOYAL_FAMILIES", "STYLE_SEEKERS", "VALUE_SHOPPERS", "OCCASIONAL_GIFTERS", "AT_RISK"]
+      - name: trend
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["GROWING", "STABLE", "FALLING"]

@@ -1,0 +1,66 @@
+<a class="rv-back" routerLink="/suppliers" queryParamsHandling="preserve"><rv-icon name="back" [size]="18" /> All suppliers</a>
+
+@if (detail.error()) {
+  <div class="rv-card"><rv-state kind="error" [message]="errorText()" (retry)="detail.reload()" /></div>
+} @else if (detail.isLoading() && !detail.hasValue()) {
+  <div class="rv-card"><rv-state kind="loading" /></div>
+} @else if (supplier(); as s) {
+  <div class="rv-title-row">
+    <h1>{{ s.supplierName }}</h1>
+    <span class="rv-muted">{{ s.category }} · {{ s.supplierId }}</span>
+    <rv-status-chip [status]="s.status" />
+  </div>
+
+  <section class="rv-kpis" aria-label="Supplier scorecard">
+    @for (t of tiles(); track t.label) {
+      <rv-kpi-tile [label]="t.label" [value]="t.value" [sub]="t.sub" />
+    }
+  </section>
+
+  <section class="rv-card" aria-labelledby="trend-title" style="margin-bottom: 14px">
+    <div class="rv-card__header"><h2 class="rv-card__title" id="trend-title">Delivery trend</h2></div>
+    <div class="rv-card__body">
+      @if (!trend().length) {
+        <rv-state kind="empty" message="No deliveries in the last 12 months." />
+      } @else {
+        <div class="rv-chart" echarts [options]="chartOptions()" role="img" aria-label="Monthly fill rate and on-time delivery"></div>
+        <details class="rv-chart-data">
+          <summary>Show chart data</summary>
+          <table class="rv-table">
+            <caption class="rv-visually-hidden">Monthly delivery results</caption>
+            <thead><tr><th scope="col">Month</th><th scope="col" class="rv-num">Fill rate</th><th scope="col" class="rv-num">On time</th></tr></thead>
+            <tbody>
+              @for (t of trend(); track t.month) {
+                <tr><td>{{ t.month }}</td><td class="rv-num">{{ t.fillRate | rvPercent }}</td><td class="rv-num">{{ t.onTimeRate | rvPercent }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </details>
+      }
+    </div>
+  </section>
+
+  <section class="rv-card" aria-labelledby="po-title">
+    <div class="rv-card__header">
+      <h2 class="rv-card__title" id="po-title">Purchase orders</h2>
+      <mat-button-toggle-group [value]="poFilter()" (change)="poFilter.set($event.value)" aria-label="Purchase order filter" hideSingleSelectionIndicator>
+        <mat-button-toggle value="open">Open</mat-button-toggle>
+        <mat-button-toggle value="late">Late</mat-button-toggle>
+        <mat-button-toggle value="all">All</mat-button-toggle>
+      </mat-button-toggle-group>
+    </div>
+    @if (!orders().length) {
+      <rv-state kind="empty" message="No purchase orders match this filter." />
+    } @else {
+      <ag-grid-angular
+        class="rv-grid"
+        [theme]="theme"
+        [rowData]="orders()"
+        [columnDefs]="columns"
+        [defaultColDef]="defaultColDef"
+        [gridOptions]="gridOptions"
+        [getRowId]="rowId"
+      />
+    }
+  </section>
+}

@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: terraform
+    directories: [/infra/terraform/bootstrap, /infra/terraform/platform, /infra/terraform/databricks]
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directories: [/api, /web, /functions/alert-notifier]
+    schedule: { interval: weekly }
+    groups:
+      angular: { patterns: ["@angular/*", "@angular-devkit/*"] }
+      nestjs: { patterns: ["@nestjs/*"] }
+  - package-ecosystem: pip
+    directories: [/pipelines, /simulator, /dbt]
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: [/api, /web, /functions/alert-notifier, /simulator, /dbt, /db, /pipelines]
+    schedule: { interval: weekly }

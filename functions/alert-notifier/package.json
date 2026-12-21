@@ -24,7 +24,7 @@
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "@types/mssql": "^12.3.2",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "jest": "^30.5.2",
     "ts-jest": "^29.4.15",
     "typescript": "~5.9.3"

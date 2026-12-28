@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # Microsoft ODBC Driver 18 for SQL Server (pyodbc backend of dbt-sqlserver).
 RUN apt-get update \

@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # Java 17 for Spark 4.0 (default-jre-headless is OpenJDK 17 on Debian 12).
 RUN apt-get update \

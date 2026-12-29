@@ -1,2 +1,2 @@
-pyspark==4.0.1
+pyspark==4.0.5
 delta-spark==4.0.1
